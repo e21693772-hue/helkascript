@@ -1,4 +1,5 @@
 
+
 -- TORNADO TRACKER V4
 -- StarterPlayer > StarterPlayerScripts > LocalScript
 -- Две карты: общая и увеличенная карта выбранного торнадо.
@@ -81,7 +82,8 @@ gui.Parent = guiParent
 
 local panel = Instance.new("Frame")
 panel.Size = UDim2.fromOffset(430, 650)
-panel.Position = UDim2.new(1, -445, 0, 20)
+panel.AnchorPoint = Vector2.new(1, 1)
+panel.Position = UDim2.new(1, -16, 1, -16)
 panel.BackgroundColor3 = Color3.fromRGB(20, 25, 30)
 panel.BorderSizePixel = 0
 panel.Parent = gui
@@ -528,3 +530,611 @@ task.wait(0.2)
 render()
 
 print("Tornado World Map V4 loaded")
+
+-- =========================================================
+-- STORM CONTROL + STORM OVERLAY (добавлено к V4)
+-- Всё работает в этом же LocalScript.
+-- RightShift: открыть/закрыть меню.
+-- =========================================================
+
+local UserInputService = game:GetService("UserInputService")
+local Lighting = game:GetService("Lighting")
+local Stats = game:GetService("Stats")
+
+local ACCENT = Color3.fromRGB(75, 205, 235)
+local GREEN = Color3.fromRGB(90, 225, 155)
+local RED = Color3.fromRGB(255, 90, 90)
+local DARK = Color3.fromRGB(13, 19, 27)
+local CARD = Color3.fromRGB(22, 31, 42)
+local MUTED = Color3.fromRGB(155, 174, 190)
+local WHITE = Color3.fromRGB(235, 243, 248)
+
+local function corner(instance, radius)
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(0, radius or 8)
+    c.Parent = instance
+    return c
+end
+
+local function stroke(instance, color, thickness, transparency)
+    local s = Instance.new("UIStroke")
+    s.Color = color or ACCENT
+    s.Thickness = thickness or 1
+    s.Transparency = transparency or 0.35
+    s.Parent = instance
+    return s
+end
+
+local function makeText(parent, text, size, color, font, align)
+    local t = Instance.new("TextLabel")
+    t.BackgroundTransparency = 1
+    t.Size = size or UDim2.new(1, 0, 0, 22)
+    t.Text = text or ""
+    t.TextColor3 = color or WHITE
+    t.Font = font or Enum.Font.Gotham
+    t.TextSize = 13
+    t.TextXAlignment = align or Enum.TextXAlignment.Left
+    t.TextYAlignment = Enum.TextYAlignment.Center
+    t.Parent = parent
+    return t
+end
+
+local function makeButton(parent, text, callback, color)
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.new(1, 0, 0, 34)
+    b.BackgroundColor3 = color or CARD
+    b.BorderSizePixel = 0
+    b.Text = text
+    b.TextColor3 = WHITE
+    b.TextSize = 12
+    b.Font = Enum.Font.GothamBold
+    b.AutoButtonColor = true
+    b.Parent = parent
+    corner(b, 7)
+    b.MouseButton1Click:Connect(callback)
+    return b
+end
+
+-- Небольшой overlay в левом верхнем углу.
+local overlay = Instance.new("Frame")
+overlay.Name = "StormOverlay"
+overlay.Position = UDim2.fromOffset(16, 16)
+overlay.Size = UDim2.fromOffset(218, 154)
+overlay.BackgroundColor3 = DARK
+overlay.BackgroundTransparency = 0.06
+overlay.BorderSizePixel = 0
+overlay.Parent = gui
+corner(overlay, 10)
+stroke(overlay, ACCENT, 1, 0.2)
+
+local overlayPad = Instance.new("UIPadding")
+overlayPad.PaddingTop = UDim.new(0, 9)
+overlayPad.PaddingBottom = UDim.new(0, 8)
+overlayPad.PaddingLeft = UDim.new(0, 11)
+overlayPad.PaddingRight = UDim.new(0, 11)
+overlayPad.Parent = overlay
+
+local overlayLayout = Instance.new("UIListLayout")
+overlayLayout.Padding = UDim.new(0, 2)
+overlayLayout.SortOrder = Enum.SortOrder.LayoutOrder
+overlayLayout.Parent = overlay
+
+local overlayHeader = makeText(overlay, "STORM OVERLAY                         LIVE",
+    UDim2.new(1, 0, 0, 20), ACCENT, Enum.Font.GothamBold)
+overlayHeader.LayoutOrder = 1
+overlayHeader.TextSize = 11
+
+local function overlayRow(caption, initial, order, valueColor)
+    local row = Instance.new("Frame")
+    row.BackgroundTransparency = 1
+    row.Size = UDim2.new(1, 0, 0, 25)
+    row.LayoutOrder = order
+    row.Parent = overlay
+
+    local left = makeText(row, caption, UDim2.new(0.48, 0, 1, 0), MUTED, Enum.Font.GothamMedium)
+    left.TextSize = 11
+    local right = makeText(row, initial, UDim2.new(0.52, 0, 1, 0), valueColor or WHITE, Enum.Font.GothamBold, Enum.TextXAlignment.Right)
+    right.Position = UDim2.new(0.48, 0, 0, 0)
+    right.TextSize = 14
+    return right
+end
+
+local fpsValue = overlayRow("FPS", "--", 2, GREEN)
+local pingValue = overlayRow("PING", "-- ms", 3, ACCENT)
+local coordsTitle = makeText(overlay, "COORDINATES", UDim2.new(1, 0, 0, 15), MUTED, Enum.Font.GothamBold)
+coordsTitle.LayoutOrder = 4
+coordsTitle.TextSize = 9
+local coordsValue = makeText(overlay, "X: --   Y: --   Z: --", UDim2.new(1, 0, 0, 20), WHITE, Enum.Font.Code)
+coordsValue.LayoutOrder = 5
+coordsValue.TextSize = 11
+
+-- Основное меню STORM CONTROL.
+local menu = Instance.new("Frame")
+menu.Name = "StormControlMenu"
+menu.AnchorPoint = Vector2.new(0.5, 0.5)
+menu.Position = UDim2.fromScale(0.5, 0.5)
+menu.Size = UDim2.fromOffset(560, 440)
+menu.BackgroundColor3 = DARK
+menu.BorderSizePixel = 0
+menu.Visible = false
+menu.Parent = gui
+corner(menu, 12)
+stroke(menu, ACCENT, 1, 0.18)
+
+local menuTop = Instance.new("Frame")
+menuTop.Size = UDim2.new(1, 0, 0, 54)
+menuTop.BackgroundColor3 = Color3.fromRGB(18, 29, 40)
+menuTop.BorderSizePixel = 0
+menuTop.Parent = menu
+corner(menuTop, 12)
+
+local menuTitle = makeText(menuTop, "STORM CONTROL", UDim2.new(1, -70, 0, 25), WHITE, Enum.Font.GothamBlack)
+menuTitle.Position = UDim2.fromOffset(17, 6)
+menuTitle.TextSize = 18
+local menuSub = makeText(menuTop, "HELICITY  /  LOCAL CONTROL PANEL", UDim2.new(1, -70, 0, 16), ACCENT, Enum.Font.GothamBold)
+menuSub.Position = UDim2.fromOffset(18, 31)
+menuSub.TextSize = 9
+
+local closeButton = Instance.new("TextButton")
+closeButton.Size = UDim2.fromOffset(34, 30)
+closeButton.Position = UDim2.new(1, -46, 0, 12)
+closeButton.BackgroundColor3 = Color3.fromRGB(55, 37, 43)
+closeButton.BorderSizePixel = 0
+closeButton.Text = "×"
+closeButton.TextColor3 = WHITE
+closeButton.TextSize = 22
+closeButton.Font = Enum.Font.GothamBold
+closeButton.Parent = menuTop
+corner(closeButton, 7)
+
+local tabBar = Instance.new("ScrollingFrame")
+tabBar.Position = UDim2.fromOffset(12, 65)
+tabBar.Size = UDim2.new(1, -24, 0, 38)
+tabBar.BackgroundTransparency = 1
+tabBar.BorderSizePixel = 0
+tabBar.ScrollBarThickness = 2
+tabBar.ScrollingDirection = Enum.ScrollingDirection.X
+tabBar.CanvasSize = UDim2.fromOffset(0, 0)
+tabBar.Parent = menu
+
+local tabLayout = Instance.new("UIListLayout")
+tabLayout.FillDirection = Enum.FillDirection.Horizontal
+tabLayout.Padding = UDim.new(0, 5)
+tabLayout.Parent = tabBar
+
+local content = Instance.new("ScrollingFrame")
+content.Position = UDim2.fromOffset(12, 111)
+content.Size = UDim2.new(1, -24, 1, -123)
+content.BackgroundColor3 = Color3.fromRGB(17, 25, 34)
+content.BorderSizePixel = 0
+content.ScrollBarThickness = 4
+content.CanvasSize = UDim2.fromOffset(0, 0)
+content.Parent = menu
+corner(content, 8)
+
+local contentPad = Instance.new("UIPadding")
+contentPad.PaddingTop = UDim.new(0, 12)
+contentPad.PaddingBottom = UDim.new(0, 12)
+contentPad.PaddingLeft = UDim.new(0, 12)
+contentPad.PaddingRight = UDim.new(0, 12)
+contentPad.Parent = content
+
+local contentLayout = Instance.new("UIListLayout")
+contentLayout.Padding = UDim.new(0, 8)
+contentLayout.SortOrder = Enum.SortOrder.LayoutOrder
+contentLayout.Parent = content
+
+local function refreshCanvas()
+    content.CanvasSize = UDim2.fromOffset(0, contentLayout.AbsoluteContentSize.Y + 24)
+end
+contentLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(refreshCanvas)
+
+local function clearContent()
+    for _, child in ipairs(content:GetChildren()) do
+        if child ~= contentPad and child ~= contentLayout then
+            child:Destroy()
+        end
+    end
+end
+
+local function sectionTitle(text)
+    local t = makeText(content, text, UDim2.new(1, 0, 0, 23), ACCENT, Enum.Font.GothamBold)
+    t.TextSize = 13
+    return t
+end
+
+local function addInfo(text)
+    local t = makeText(content, text, UDim2.new(1, 0, 0, 32), MUTED, Enum.Font.Gotham)
+    t.TextSize = 12
+    t.TextWrapped = true
+    return t
+end
+
+-- Сохраняем исходное локальное освещение, чтобы можно было восстановить.
+local originalLighting = {
+    Brightness = Lighting.Brightness,
+    ClockTime = Lighting.ClockTime,
+    Ambient = Lighting.Ambient,
+    OutdoorAmbient = Lighting.OutdoorAmbient,
+    GlobalShadows = Lighting.GlobalShadows,
+    FogStart = Lighting.FogStart,
+    FogEnd = Lighting.FogEnd,
+}
+local atmosphereSnapshot = {}
+for _, effect in ipairs(Lighting:GetChildren()) do
+    if effect:IsA("Atmosphere") then
+        atmosphereSnapshot[effect] = {
+            Density = effect.Density,
+            Haze = effect.Haze,
+            Glare = effect.Glare,
+        }
+    end
+end
+
+local fullbrightOn = false
+local noFogOn = false
+local nightVisionOn = false
+local freezeOn = false
+local colorCorrection = nil
+local savedWalkSpeed, savedJumpPower, savedJumpHeight
+
+local function setFullbright(enabled)
+    fullbrightOn = enabled
+    if enabled then
+        Lighting.Brightness = 3
+        Lighting.ClockTime = 14
+        Lighting.Ambient = Color3.fromRGB(190, 190, 190)
+        Lighting.OutdoorAmbient = Color3.fromRGB(210, 210, 210)
+        Lighting.GlobalShadows = false
+    else
+        Lighting.Brightness = originalLighting.Brightness
+        Lighting.ClockTime = originalLighting.ClockTime
+        Lighting.Ambient = originalLighting.Ambient
+        Lighting.OutdoorAmbient = originalLighting.OutdoorAmbient
+        Lighting.GlobalShadows = originalLighting.GlobalShadows
+    end
+end
+
+local function setNoFog(enabled)
+    noFogOn = enabled
+    if enabled then
+        Lighting.FogStart = 0
+        Lighting.FogEnd = 1000000
+        for _, effect in ipairs(Lighting:GetChildren()) do
+            if effect:IsA("Atmosphere") then
+                effect.Density = 0
+                effect.Haze = 0
+                effect.Glare = 0
+            end
+        end
+    else
+        Lighting.FogStart = originalLighting.FogStart
+        Lighting.FogEnd = originalLighting.FogEnd
+        for effect, values in pairs(atmosphereSnapshot) do
+            if effect and effect.Parent then
+                effect.Density = values.Density
+                effect.Haze = values.Haze
+                effect.Glare = values.Glare
+            end
+        end
+    end
+end
+
+local function setNightVision(enabled)
+    nightVisionOn = enabled
+    if enabled then
+        if not colorCorrection or not colorCorrection.Parent then
+            colorCorrection = Instance.new("ColorCorrectionEffect")
+            colorCorrection.Name = "StormLocalNightVision"
+            colorCorrection.Parent = Lighting
+        end
+        colorCorrection.TintColor = Color3.fromRGB(165, 255, 175)
+        colorCorrection.Brightness = 0.08
+        colorCorrection.Contrast = 0.18
+        colorCorrection.Saturation = -0.15
+    elseif colorCorrection and colorCorrection.Parent then
+        colorCorrection:Destroy()
+        colorCorrection = nil
+    end
+end
+
+local function restoreVisuals()
+    setFullbright(false)
+    setNoFog(false)
+    setNightVision(false)
+end
+
+local function getCharacterParts()
+    local character = player.Character
+    if not character then return nil, nil, nil end
+    local humanoid = character:FindFirstChildOfClass("Humanoid")
+    local root = character:FindFirstChild("HumanoidRootPart")
+    return character, humanoid, root
+end
+
+local function setFreeze(enabled)
+    freezeOn = enabled
+    local _, humanoid, root = getCharacterParts()
+    if not humanoid or not root then
+        freezeOn = false
+        return false
+    end
+    if enabled then
+        savedWalkSpeed = humanoid.WalkSpeed
+        savedJumpPower = humanoid.JumpPower
+        savedJumpHeight = humanoid.JumpHeight
+        humanoid.WalkSpeed = 0
+        humanoid.JumpPower = 0
+        humanoid.JumpHeight = 0
+        root.Anchored = true
+    else
+        root.Anchored = false
+        humanoid.WalkSpeed = savedWalkSpeed or 16
+        humanoid.JumpPower = savedJumpPower or 50
+        humanoid.JumpHeight = savedJumpHeight or 7.2
+    end
+    return true
+end
+
+local function getPing()
+    -- В разных версиях Roblox название статистики может отличаться.
+    local ok, value = pcall(function()
+        local network = Stats:FindFirstChild("Network")
+        if not network then return nil end
+        local serverStats = network:FindFirstChild("ServerStatsItem")
+        if not serverStats then return nil end
+        local item = serverStats:FindFirstChild("Data Ping")
+        if not item then return nil end
+        local raw = item:GetValueString()
+        return tonumber(string.match(raw, "[%d%.]+"))
+    end)
+    if ok then return value end
+    return nil
+end
+
+local maxSpeedByTornado = {}
+local currentTab = "Торнадо"
+
+local function showTab(tabName)
+    currentTab = tabName
+    clearContent()
+
+    if tabName == "Торнадо" then
+        sectionTitle("АКТИВНЫЕ ТОРНАДО")
+        addInfo("Найдено объектов: " .. tostring(#tornadoes))
+        for _, obj in ipairs(tornadoes) do
+            if obj and obj.Parent then
+                local pos = getPosition(obj)
+                local velocity = velocities[obj] or Vector3.zero
+                local speed = velocity.Magnitude
+                maxSpeedByTornado[obj] = math.max(maxSpeedByTornado[obj] or 0, speed)
+                local b = makeButton(content,
+                    (obj == selected and "●  " or "○  ") .. obj.Name ..
+                    string.format("   |   %.1f studs/s", speed),
+                    function()
+                        selected = obj
+                        render()
+                        updateList()
+                        showTab("Торнадо")
+                    end,
+                    obj == selected and Color3.fromRGB(36, 76, 91) or CARD)
+            end
+        end
+        makeButton(content, "ОБНОВИТЬ СПИСОК", function()
+            scanTornadoes()
+            updateList()
+            showTab("Торнадо")
+        end, Color3.fromRGB(31, 65, 78))
+
+    elseif tabName == "История" then
+        sectionTitle("МАКСИМАЛЬНАЯ СКОРОСТЬ ЗА СЕССИЮ")
+        local count = 0
+        for obj, speed in pairs(maxSpeedByTornado) do
+            if obj and obj.Parent then
+                count += 1
+                addInfo(string.format("%s — %.1f studs/s", obj.Name, speed))
+            end
+        end
+        if count == 0 then addInfo("История появится после измерения движения торнадо.") end
+        makeButton(content, "СБРОСИТЬ ИСТОРИЮ", function()
+            table.clear(maxSpeedByTornado)
+            showTab("История")
+        end)
+
+    elseif tabName == "Навигация" then
+        sectionTitle("ВЫБРАННОЕ ТОРНАДО")
+        if selected and selected.Parent then
+            local _, _, root = getCharacterParts()
+            local tornadoPos = getPosition(selected)
+            local distance = root and (tornadoPos - root.Position).Magnitude or nil
+            local velocity = velocities[selected] or Vector3.zero
+            addInfo("Объект: " .. selected.Name)
+            addInfo("Район: " .. getRegion((worldToMap(tornadoPos))) )
+            addInfo("Скорость: " .. string.format("%.1f studs/s", velocity.Magnitude))
+            addInfo("Расстояние: " .. (distance and string.format("%.1f studs", distance) or "нет персонажа"))
+            local heading = "не определено"
+            if velocity.Magnitude > 0.5 then
+                local angle = math.deg(math.atan2(velocity.X, -velocity.Z))
+                local dirs = {"С", "СВ", "В", "ЮВ", "Ю", "ЮЗ", "З", "СЗ"}
+                heading = dirs[(math.floor((angle + 22.5) / 45) % 8) + 1]
+            end
+            addInfo("Направление движения: " .. heading)
+        else
+            addInfo("Сначала выбери торнадо в списке.")
+        end
+
+    elseif tabName == "Опасность" then
+        sectionTitle("ОЦЕНКА ОПАСНОСТИ")
+        if selected and selected.Parent then
+            local _, _, root = getCharacterParts()
+            local tornadoPos = getPosition(selected)
+            local distance = root and (tornadoPos - root.Position).Magnitude or math.huge
+            local speed = (velocities[selected] or Vector3.zero).Magnitude
+            local danger = "НИЗКАЯ"
+            local color = GREEN
+            if distance < 180 or speed > 35 then
+                danger = "СРЕДНЯЯ"
+                color = Color3.fromRGB(255, 190, 75)
+            end
+            if distance < 75 or speed > 70 then
+                danger = "ВЫСОКАЯ"
+                color = RED
+            end
+            local t = addInfo("УРОВЕНЬ: " .. danger)
+            t.TextColor3 = color
+            addInfo(string.format("Дистанция: %.1f studs", distance))
+            addInfo(string.format("Расчётная скорость: %.1f studs/s", speed))
+            addInfo("Оценка приблизительная и основана только на расстоянии и скорости.")
+        else
+            addInfo("Нет выбранного торнадо.")
+        end
+
+    elseif tabName == "Игрок" then
+        sectionTitle("ЛОКАЛЬНОЕ УПРАВЛЕНИЕ ИГРОКОМ")
+        addInfo("Freeze действует только на твоём клиенте и не замораживает других игроков.")
+        makeButton(content, freezeOn and "UNFREEZE" or "FREEZE",
+            function()
+                local ok = setFreeze(not freezeOn)
+                if not ok then
+                    addInfo("Персонаж пока недоступен.")
+                end
+                showTab("Игрок")
+            end,
+            freezeOn and Color3.fromRGB(92, 48, 48) or Color3.fromRGB(35, 75, 88))
+
+    elseif tabName == "Визуал" then
+        sectionTitle("ЛОКАЛЬНЫЕ ВИЗУАЛЬНЫЕ ЭФФЕКТЫ")
+        makeButton(content, fullbrightOn and "FULLBRIGHT: ON" or "FULLBRIGHT: OFF",
+            function() setFullbright(not fullbrightOn); showTab("Визуал") end)
+        makeButton(content, noFogOn and "NO FOG: ON" or "NO FOG: OFF",
+            function() setNoFog(not noFogOn); showTab("Визуал") end)
+        makeButton(content, nightVisionOn and "NIGHT VISION: ON" or "NIGHT VISION: OFF",
+            function() setNightVision(not nightVisionOn); showTab("Визуал") end)
+        makeButton(content, "ВОССТАНОВИТЬ ИСХОДНОЕ ОСВЕЩЕНИЕ",
+            function() restoreVisuals(); showTab("Визуал") end,
+            Color3.fromRGB(58, 57, 48))
+        addInfo("Эффекты меняют отображение только на твоём клиенте.")
+
+    elseif tabName == "Мониторинг" then
+        sectionTitle("СИСТЕМНЫЙ МОНИТОР")
+        addInfo("FPS, Ping и XYZ отображаются в панели слева сверху.")
+        local _, _, root = getCharacterParts()
+        if root then
+            local p = root.Position
+            addInfo(string.format("Текущие координаты: X %.1f / Y %.1f / Z %.1f", p.X, p.Y, p.Z))
+        else
+            addInfo("Персонаж не найден.")
+        end
+        addInfo("Ping может быть недоступен в некоторых версиях клиента Roblox.")
+
+    elseif tabName == "Настройки" then
+        sectionTitle("НАСТРОЙКИ ИНТЕРФЕЙСА")
+        makeButton(content, "СКАНИРОВАТЬ ТОРНАДО", function()
+            scanTornadoes()
+            updateList()
+            render()
+            showTab("Настройки")
+        end)
+        makeButton(content, "СКРЫТЬ / ПОКАЗАТЬ КАРТУ", function()
+            panel.Visible = not panel.Visible
+        end)
+        makeButton(content, "СКРЫТЬ / ПОКАЗАТЬ OVERLAY", function()
+            overlay.Visible = not overlay.Visible
+        end)
+        makeButton(content, "СБРОСИТЬ ВИЗУАЛЬНЫЕ ЭФФЕКТЫ", function()
+            restoreVisuals()
+            showTab("Настройки")
+        end)
+        addInfo("Right Shift — открыть или закрыть это меню.")
+    end
+
+    task.defer(refreshCanvas)
+end
+
+local tabs = {"Торнадо", "История", "Навигация", "Опасность", "Игрок", "Визуал", "Мониторинг", "Настройки"}
+for _, tabName in ipairs(tabs) do
+    local tab = Instance.new("TextButton")
+    tab.Size = UDim2.fromOffset(94, 34)
+    tab.BackgroundColor3 = tabName == currentTab and Color3.fromRGB(35, 79, 94) or CARD
+    tab.BorderSizePixel = 0
+    tab.Text = tabName
+    tab.TextColor3 = WHITE
+    tab.TextSize = 10
+    tab.Font = Enum.Font.GothamBold
+    tab.Parent = tabBar
+    corner(tab, 6)
+    tab.MouseButton1Click:Connect(function()
+        for _, sibling in ipairs(tabBar:GetChildren()) do
+            if sibling:IsA("TextButton") then
+                sibling.BackgroundColor3 = sibling == tab and Color3.fromRGB(35, 79, 94) or CARD
+            end
+        end
+        showTab(tabName)
+    end)
+end
+
+task.defer(function()
+    tabBar.CanvasSize = UDim2.fromOffset(tabLayout.AbsoluteContentSize.X + 8, 0)
+end)
+
+local function setMenuVisible(visible)
+    menu.Visible = visible
+    if visible then
+        showTab(currentTab)
+    end
+end
+
+closeButton.MouseButton1Click:Connect(function()
+    setMenuVisible(false)
+end)
+
+UserInputService.InputBegan:Connect(function(input, processed)
+    if processed then return end
+    if input.KeyCode == Enum.KeyCode.RightShift then
+        setMenuVisible(not menu.Visible)
+    end
+end)
+
+-- FPS обновляется локально; Ping читается из доступной сетевой статистики.
+local fpsFrames = 0
+local fpsElapsed = 0
+local uiElapsed = 0
+RunService.RenderStepped:Connect(function(dt)
+    fpsFrames += 1
+    fpsElapsed += dt
+    uiElapsed += dt
+
+    if fpsElapsed >= 0.5 then
+        local fps = math.floor(fpsFrames / math.max(fpsElapsed, 0.001) + 0.5)
+        fpsValue.Text = tostring(fps)
+        fpsValue.TextColor3 = fps >= 50 and GREEN or (fps >= 30 and Color3.fromRGB(255, 190, 75) or RED)
+        fpsFrames = 0
+        fpsElapsed = 0
+    end
+
+    if uiElapsed >= 0.25 then
+        uiElapsed = 0
+        local _, _, root = getCharacterParts()
+        if root then
+            local p = root.Position
+            coordsValue.Text = string.format("X: %.1f   Y: %.1f   Z: %.1f", p.X, p.Y, p.Z)
+        else
+            coordsValue.Text = "X: --   Y: --   Z: --"
+        end
+
+        local ping = getPing()
+        pingValue.Text = ping and (string.format("%.0f ms", ping)) or "N/A"
+        pingValue.TextColor3 = not ping and MUTED or (ping < 100 and GREEN or (ping < 200 and Color3.fromRGB(255, 190, 75) or RED))
+    end
+end)
+
+-- При респавне сбрасываем локальный Freeze, чтобы не оставить персонажа закреплённым.
+player.CharacterAdded:Connect(function()
+    freezeOn = false
+    savedWalkSpeed = nil
+    savedJumpPower = nil
+    savedJumpHeight = nil
+end)
+
+showTab("Торнадо")
+print("STORM CONTROL + STORM OVERLAY loaded. RightShift opens the menu.")
