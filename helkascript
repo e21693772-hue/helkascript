@@ -1,0 +1,530 @@
+
+-- TORNADO TRACKER V4
+-- StarterPlayer > StarterPlayerScripts > LocalScript
+-- Две карты: общая и увеличенная карта выбранного торнадо.
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+
+local player = Players.LocalPlayer
+local guiParent = player:WaitForChild("PlayerGui")
+
+-- НАСТРОЙКИ
+local UPDATE_RATE = 0.25
+local ZOOM = 2.5
+local MIN_RADIUS = 7
+local MAX_RADIUS = 65
+
+-- Если карта смещена, можно вручную задать границы:
+-- оставь nil для автоматического определения.
+local WORLD_MIN_X = nil
+local WORLD_MAX_X = nil
+local WORLD_MIN_Z = nil
+local WORLD_MAX_Z = nil
+
+local EXCLUDED = {
+    "interceptor", "attack", "probe", "warning"
+}
+
+local function excluded(obj)
+    local p = obj
+    while p and p ~= workspace do
+        local name = string.lower(p.Name)
+        for _, word in ipairs(EXCLUDED) do
+            if string.find(name, word, 1, true) then
+                return true
+            end
+        end
+        p = p.Parent
+    end
+    return false
+end
+
+-- ГРАНИЦЫ ИГРОВОГО МИРА
+local minX, maxX = math.huge, -math.huge
+local minZ, maxZ = math.huge, -math.huge
+
+for _, obj in ipairs(workspace:GetDescendants()) do
+    if obj:IsA("BasePart") and not excluded(obj) then
+        local p = obj.Position
+        minX = math.min(minX, p.X - obj.Size.X / 2)
+        maxX = math.max(maxX, p.X + obj.Size.X / 2)
+        minZ = math.min(minZ, p.Z - obj.Size.Z / 2)
+        maxZ = math.max(maxZ, p.Z + obj.Size.Z / 2)
+    end
+end
+
+if minX == math.huge then
+    minX, maxX, minZ, maxZ = -5000, 5000, -5000, 5000
+end
+
+minX = WORLD_MIN_X or minX
+maxX = WORLD_MAX_X or maxX
+minZ = WORLD_MIN_Z or minZ
+maxZ = WORLD_MAX_Z or maxZ
+
+local spanX = math.max(maxX - minX, 1)
+local spanZ = math.max(maxZ - minZ, 1)
+
+local function worldToMap(pos)
+    return (pos.X - minX) / spanX, 1 - (pos.Z - minZ) / spanZ
+end
+
+-- GUI
+local old = guiParent:FindFirstChild("TornadoWorldMap")
+if old then old:Destroy() end
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "TornadoWorldMap"
+gui.ResetOnSpawn = false
+gui.Parent = guiParent
+
+local panel = Instance.new("Frame")
+panel.Size = UDim2.fromOffset(430, 650)
+panel.Position = UDim2.new(1, -445, 0, 20)
+panel.BackgroundColor3 = Color3.fromRGB(20, 25, 30)
+panel.BorderSizePixel = 0
+panel.Parent = gui
+
+local panelCorner = Instance.new("UICorner")
+panelCorner.CornerRadius = UDim.new(0, 10)
+panelCorner.Parent = panel
+
+local function label(parent, text, pos, size, fontSize, color)
+    local t = Instance.new("TextLabel")
+    t.BackgroundTransparency = 1
+    t.Position = pos
+    t.Size = size
+    t.Text = text
+    t.TextColor3 = color or Color3.new(1,1,1)
+    t.TextSize = fontSize
+    t.Font = Enum.Font.GothamBold
+    t.TextWrapped = true
+    t.Parent = parent
+    return t
+end
+
+label(panel, "TORNADO TRACKER", UDim2.fromOffset(8, 4),
+    UDim2.new(1,-16,0,28), 19)
+
+label(panel, "ОБЩАЯ КАРТА — ВСЕ ТОРНАДО",
+    UDim2.fromOffset(8,32), UDim2.new(1,-16,0,20), 12)
+
+local function makeMap(y)
+    local frame = Instance.new("Frame")
+    frame.Position = UDim2.fromOffset(10,y)
+    frame.Size = UDim2.new(1,-20,0,235)
+    frame.BackgroundColor3 = Color3.fromRGB(49,72,48)
+    frame.BorderSizePixel = 0
+    frame.ClipsDescendants = true
+    frame.Parent = panel
+
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(0,6)
+    c.Parent = frame
+    return frame
+end
+
+local overview = makeMap(55)
+
+label(panel, "ВЫБРАННЫЙ ТОРНАДО — УВЕЛИЧЕНИЕ",
+    UDim2.fromOffset(8,294), UDim2.new(1,-16,0,20), 12)
+
+local detail = makeMap(317)
+
+local info = label(panel, "Выбери торнадо в списке ниже",
+    UDim2.fromOffset(10,557), UDim2.new(1,-20,0,25), 13,
+    Color3.fromRGB(255,210,100))
+
+local list = Instance.new("ScrollingFrame")
+list.Position = UDim2.fromOffset(10,585)
+list.Size = UDim2.new(1,-20,0,57)
+list.BackgroundColor3 = Color3.fromRGB(30,35,42)
+list.BorderSizePixel = 0
+list.ScrollBarThickness = 5
+list.CanvasSize = UDim2.fromOffset(0,0)
+list.Parent = panel
+
+local layout = Instance.new("UIListLayout")
+layout.Padding = UDim.new(0,3)
+layout.Parent = list
+
+-- РАЙОНЫ ПО ТВОЕМУ СКРИНШОТУ
+local regions = {
+    {"КАШТАНОВЫЙ",0.10,0.22},
+    {"МЕРЕДИТ",0.75,0.10},
+    {"МУЛИКА",0.46,0.25},
+    {"РОКСБЕРИ",0.88,0.35},
+    {"ЭЛМХЕРСТ",0.76,0.51},
+    {"ВИНСТОН",0.16,0.60},
+    {"ДУРМОР",0.58,0.79},
+}
+
+-- Элементы карты рисуются в координатах от 0 до 1.
+local fields = {
+    {0.02,0.05,0.18,0.12},
+    {0.25,0.04,0.12,0.15},
+    {0.43,0.05,0.20,0.12},
+    {0.68,0.02,0.14,0.15},
+    {0.16,0.20,0.16,0.12},
+    {0.34,0.21,0.15,0.13},
+    {0.52,0.22,0.14,0.12},
+    {0.80,0.25,0.17,0.16},
+    {0.08,0.43,0.17,0.15},
+    {0.30,0.46,0.16,0.13},
+    {0.50,0.43,0.17,0.17},
+    {0.77,0.48,0.18,0.14},
+    {0.13,0.66,0.20,0.16},
+    {0.39,0.68,0.17,0.16},
+    {0.65,0.67,0.18,0.15},
+    {0.83,0.78,0.14,0.13},
+}
+
+local function clearMap(frame)
+    for _, child in ipairs(frame:GetChildren()) do
+        child:Destroy()
+    end
+end
+
+local function drawRect(frame, x, y, w, h, color, zoom, cx, cy)
+    local px = (x-cx)*zoom + 0.5
+    local py = (y-cy)*zoom + 0.5
+
+    local obj = Instance.new("Frame")
+    obj.Position = UDim2.fromScale(px,py)
+    obj.Size = UDim2.fromScale(w*zoom,h*zoom)
+    obj.BackgroundColor3 = color
+    obj.BorderSizePixel = 0
+    obj.Parent = frame
+end
+
+local function drawLine(frame,x1,y1,x2,y2,thickness,color,zoom,cx,cy)
+    local ax = (x1-cx)*zoom + 0.5
+    local ay = (y1-cy)*zoom + 0.5
+    local bx = (x2-cx)*zoom + 0.5
+    local by = (y2-cy)*zoom + 0.5
+
+    local dx = (bx-ax)*frame.AbsoluteSize.X
+    local dy = (by-ay)*frame.AbsoluteSize.Y
+    local length = math.sqrt(dx*dx+dy*dy)
+
+    local line = Instance.new("Frame")
+    line.AnchorPoint = Vector2.new(0,0.5)
+    line.Position = UDim2.fromScale(ax,ay)
+    line.Size = UDim2.fromOffset(length,thickness)
+    line.Rotation = math.deg(math.atan2(dy,dx))
+    line.BackgroundColor3 = color
+    line.BorderSizePixel = 0
+    line.Parent = frame
+end
+
+local function drawBase(frame, zoom, cx, cy)
+    clearMap(frame)
+
+    frame.BackgroundColor3 = Color3.fromRGB(43,65,43)
+
+    -- Поля
+    for _, f in ipairs(fields) do
+        drawRect(frame,f[1],f[2],f[3],f[4],
+            Color3.fromRGB(112,105,83),zoom,cx,cy)
+    end
+
+    -- Дороги
+    for _, y in ipairs({0.17,0.31,0.40,0.57,0.66,0.84,0.94}) do
+        drawLine(frame,0,y,1,y,2,
+            Color3.fromRGB(75,73,62),zoom,cx,cy)
+    end
+
+    for _, x in ipairs({0.09,0.23,0.39,0.49,0.61,0.77,0.91}) do
+        drawLine(frame,x,0,x,1,2,
+            Color3.fromRGB(75,73,62),zoom,cx,cy)
+    end
+
+    -- Река
+    local river = {
+        {0.91,0.04},{0.89,0.12},{0.86,0.18},
+        {0.82,0.22},{0.80,0.29},{0.76,0.34},
+        {0.73,0.40},{0.71,0.48},{0.68,0.53},
+        {0.64,0.59}
+    }
+
+    for i=1,#river-1 do
+        drawLine(frame,river[i][1],river[i][2],
+            river[i+1][1],river[i+1][2],9,
+            Color3.fromRGB(91,135,157),zoom,cx,cy)
+    end
+
+    -- Озёра
+    drawRect(frame,0.86,0.02,0.09,0.10,
+        Color3.fromRGB(115,170,195),zoom,cx,cy)
+    drawRect(frame,0.60,0.48,0.08,0.09,
+        Color3.fromRGB(115,170,195),zoom,cx,cy)
+    drawRect(frame,0.27,0.32,0.055,0.035,
+        Color3.fromRGB(115,170,195),zoom,cx,cy)
+
+    -- Названия районов
+    for _, r in ipairs(regions) do
+        local px = (r[2]-cx)*zoom + 0.5
+        local py = (r[3]-cy)*zoom + 0.5
+        local t = Instance.new("TextLabel")
+        t.AnchorPoint = Vector2.new(0.5,0.5)
+        t.Position = UDim2.fromScale(px,py)
+        t.Size = UDim2.fromOffset(105,20)
+        t.BackgroundTransparency = 1
+        t.Text = r[1]
+        t.TextColor3 = Color3.fromRGB(235,235,225)
+        t.TextStrokeTransparency = 0.25
+        t.TextScaled = true
+        t.Font = Enum.Font.GothamBold
+        t.Parent = frame
+    end
+end
+
+-- ПОИСК ТОРНАДО
+local tornadoes = {}
+local selected = nil
+local previousPositions = {}
+local velocities = {}
+
+local function getTornadoRoot(obj)
+    local p = obj
+    while p and p ~= workspace do
+        if p:IsA("Model") and string.find(
+            string.lower(p.Name),"tornado",1,true) then
+            return p
+        end
+        p = p.Parent
+    end
+    return nil
+end
+
+local function scanTornadoes()
+    local found = {}
+
+    for _, obj in ipairs(workspace:GetDescendants()) do
+        if obj:IsA("Model") and
+            string.find(string.lower(obj.Name),"tornado",1,true)
+            and not excluded(obj) then
+            table.insert(found,obj)
+        end
+    end
+
+    tornadoes = found
+
+    if selected and not selected.Parent then
+        selected = nil
+    end
+    if not selected and tornadoes[1] then
+        selected = tornadoes[1]
+    end
+end
+
+local function getPosition(obj)
+    if obj:IsA("Model") then
+        return obj:GetPivot().Position
+    elseif obj:IsA("BasePart") then
+        return obj.Position
+    end
+    return nil
+end
+
+local function getSize(obj)
+    if obj:IsA("Model") then
+        local _, size = obj:GetBoundingBox()
+        return size
+    elseif obj:IsA("BasePart") then
+        return obj.Size
+    end
+    return Vector3.new(10,10,10)
+end
+
+local function getRegion(nx,ny)
+    local best = "Неизвестный район"
+    local bestDistance = math.huge
+
+    for _, r in ipairs(regions) do
+        local dx = nx-r[2]
+        local dy = ny-r[3]
+        local d = dx*dx+dy*dy
+        if d < bestDistance then
+            bestDistance = d
+            best = r[1]
+        end
+    end
+
+    if bestDistance > 0.045 then
+        return "Между районами"
+    end
+    return best
+end
+
+local function drawTornado(frame,obj,zoom,cx,cy)
+    local pos = getPosition(obj)
+    if not pos then return end
+
+    local nx,ny = worldToMap(pos)
+    local px = (nx-cx)*zoom + 0.5
+    local py = (ny-cy)*zoom + 0.5
+
+    if px < -0.5 or px > 1.5 or py < -0.5 or py > 1.5 then
+        return
+    end
+
+    local size = getSize(obj)
+    local radius = math.clamp(
+        math.max(size.X,size.Z)/math.max(spanX,spanZ)
+            * frame.AbsoluteSize.X * zoom * 0.5,
+        MIN_RADIUS,MAX_RADIUS
+    )
+
+    local circle = Instance.new("Frame")
+    circle.AnchorPoint = Vector2.new(0.5,0.5)
+    circle.Position = UDim2.fromScale(px,py)
+    circle.Size = UDim2.fromOffset(radius*2,radius*2)
+    circle.BackgroundColor3 = Color3.fromRGB(255,35,35)
+    circle.BackgroundTransparency = 0.72
+    circle.BorderSizePixel = 0
+    circle.Parent = frame
+
+    local round = Instance.new("UICorner")
+    round.CornerRadius = UDim.new(1,0)
+    round.Parent = circle
+
+    local stroke = Instance.new("UIStroke")
+    stroke.Color = Color3.fromRGB(255,65,45)
+    stroke.Thickness = 2
+    stroke.Parent = circle
+
+    local velocity = velocities[obj] or Vector3.zero
+    local dx = velocity.X
+    local dy = -velocity.Z
+
+    local arrow = Instance.new("TextLabel")
+    arrow.AnchorPoint = Vector2.new(0.5,0.5)
+    arrow.Position = UDim2.fromScale(px,py)
+    arrow.Size = UDim2.fromOffset(38,38)
+    arrow.BackgroundTransparency = 1
+    arrow.Text = "➤"
+    arrow.TextColor3 = Color3.fromRGB(255,245,80)
+    arrow.TextStrokeTransparency = 0
+    arrow.TextSize = 32
+    arrow.Font = Enum.Font.GothamBold
+    if dx*dx+dy*dy > 1 then
+        arrow.Rotation = math.deg(math.atan2(dy,dx))
+    end
+    arrow.Parent = frame
+
+    local name = Instance.new("TextLabel")
+    name.AnchorPoint = Vector2.new(0.5,0)
+    name.Position = UDim2.fromScale(px,py)
+    name.Size = UDim2.fromOffset(130,18)
+    name.BackgroundTransparency = 1
+    name.Text = obj.Name
+    name.TextColor3 = Color3.new(1,1,1)
+    name.TextStrokeTransparency = 0
+    name.TextSize = 11
+    name.Font = Enum.Font.GothamBold
+    name.Parent = frame
+end
+
+local function render()
+    local centerX,centerY = 0.5,0.5
+
+    drawBase(overview,1,centerX,centerY)
+
+    for _, obj in ipairs(tornadoes) do
+        if obj.Parent then
+            drawTornado(overview,obj,1,centerX,centerY)
+        end
+    end
+
+    if selected and selected.Parent then
+        local pos = getPosition(selected)
+        local nx,ny = worldToMap(pos)
+
+        drawBase(detail,ZOOM,nx,ny)
+        drawTornado(detail,selected,ZOOM,nx,ny)
+
+        local velocity = velocities[selected] or Vector3.zero
+        local speed = velocity.Magnitude
+
+        info.Text = string.format(
+            "%s | Район: %s | Скорость: %.1f studs/s",
+            selected.Name,getRegion(nx,ny),speed
+        )
+    else
+        drawBase(detail,1,0.5,0.5)
+        info.Text = "Торнадо не выбрано"
+    end
+end
+
+local function updateList()
+    for _, child in ipairs(list:GetChildren()) do
+        if child:IsA("TextButton") then child:Destroy() end
+    end
+
+    for _, obj in ipairs(tornadoes) do
+        local button = Instance.new("TextButton")
+        button.Size = UDim2.new(1,-6,0,25)
+        button.BackgroundColor3 = obj == selected
+            and Color3.fromRGB(130,55,45)
+            or Color3.fromRGB(48,55,65)
+        button.TextColor3 = Color3.new(1,1,1)
+        button.Text = "  " .. obj.Name
+        button.TextSize = 12
+        button.Font = Enum.Font.GothamBold
+        button.Parent = list
+
+        button.MouseButton1Click:Connect(function()
+            selected = obj
+            render()
+            updateList()
+        end)
+    end
+
+    task.wait()
+    list.CanvasSize = UDim2.fromOffset(0,layout.AbsoluteContentSize.Y+5)
+end
+
+-- ОБНОВЛЕНИЕ
+local elapsed = 0
+local scanElapsed = 0
+
+RunService.Heartbeat:Connect(function(dt)
+    elapsed += dt
+    scanElapsed += dt
+
+    if elapsed < UPDATE_RATE then return end
+    local sampleTime = elapsed
+    elapsed = 0
+
+    if scanElapsed >= 2 then
+        scanElapsed = 0
+        scanTornadoes()
+        updateList()
+    end
+
+    for _, obj in ipairs(tornadoes) do
+        if obj.Parent then
+            local pos = getPosition(obj)
+            local oldPos = previousPositions[obj]
+
+            if oldPos then
+                velocities[obj] = (pos-oldPos)/math.max(sampleTime,0.01)
+            else
+                velocities[obj] = Vector3.zero
+            end
+
+            previousPositions[obj] = pos
+        end
+    end
+
+    render()
+end)
+
+scanTornadoes()
+updateList()
+task.wait(0.2)
+render()
+
+print("Tornado World Map V4 loaded")
